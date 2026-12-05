@@ -1,6 +1,17 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+  ReviewActionResult,
+  ReviewCase,
+  ReviewEvidence,
+  ReviewListResult,
+  ReviewRecoverPayload,
+  ReviewSubmitPayload,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -67,4 +78,78 @@ export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
+}
+
+// ===== 清疏复查查回 =====
+
+const REVIEW_BASE = '/api/review-recovery'
+
+async function reviewJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await request(`${REVIEW_BASE}${path}`, init)
+  if (!response.ok) {
+    let detail = `接口返回 ${response.status}`
+    try {
+      const body = await response.json() as { detail?: string }
+      if (body.detail) detail = body.detail
+    } catch {
+      /* 忽略非 JSON 错误体 */
+    }
+    throw new Error(detail)
+  }
+  return (await response.json()) as T
+}
+
+export function listReviewCases(keyword = '', status = ''): Promise<ReviewListResult<ReviewCase>> {
+  const query = new URLSearchParams()
+  if (keyword) query.set('keyword', keyword)
+  if (status) query.set('status', status)
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  return reviewJson(`/cases${suffix}`)
+}
+
+export function getReviewCase(caseId: number): Promise<ReviewCase> {
+  return reviewJson(`/cases/${caseId}`)
+}
+
+export function listReviewEvidence(params: {
+  keyword?: string
+  status?: string
+  facility_identified?: boolean
+  case_id?: number
+} = {}): Promise<ReviewListResult<ReviewEvidence>> {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') query.set(key, String(value))
+  })
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  return reviewJson(`/evidence${suffix}`)
+}
+
+export function listPatrolTodos(): Promise<ReviewListResult<EntryRow>> {
+  return reviewJson('/patrol-todos')
+}
+
+export function recoverReview(payload: ReviewRecoverPayload): Promise<ReviewActionResult> {
+  return reviewJson('/recover', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function submitReview(payload: ReviewSubmitPayload): Promise<ReviewActionResult> {
+  return reviewJson('/submit', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function continueReviewCase(caseId: number, operator = '巡查员'): Promise<ReviewActionResult> {
+  return reviewJson(`/cases/${caseId}/continue`, {
+    method: 'POST',
+    body: JSON.stringify({ operator }),
+  })
+}
+
+export function resetReviewDemo(): Promise<ActionResult> {
+  return reviewJson('/reset-demo', { method: 'POST' })
 }

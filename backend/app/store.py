@@ -10,6 +10,14 @@ import sqlite3
 from app.seed import SEED_ROWS
 
 
+class _Transaction:
+    """一次写事务内已读入的多个模块记录，所有变更在提交时统一落库。"""
+
+    def __init__(self, db: sqlite3.Connection, records: dict[str, list]):
+        self.db = db
+        self.records = records
+
+
 class Store:
     def __init__(self):
         self.path = Path(os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
@@ -31,19 +39,26 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def edit_modules(self, *modules: str):
+        """同时锁定并快照多个模块；yield 的 dict 中各列表原地修改，退出时一起提交。"""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module) for module in modules}
+            token = self.active.set(_Transaction(db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for module, rows in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(rows, ensure_ascii=False), module),
+                    )
             finally:
                 self.active.reset(token)
+
+    @contextmanager
+    def edit(self, module):
+        with self.edit_modules(module) as records:
+            yield records[module]
 
     @staticmethod
     def read(db, module):
@@ -56,10 +71,11 @@ class Store:
         return sorted(SEED_ROWS)
 
     def rows(self, module):
-        active = self.active.get()
-        if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+        txn = self.active.get()
+        if txn is not None:
+            if module in txn.records:
+                return txn.records[module]
+            return self.read(txn.db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

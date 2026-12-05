@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import ROUTERS
+from app.routers import resource, review
 from app.store import store
 
 app = FastAPI(title="路面检测协作台", version="1.0.0")
@@ -34,7 +34,12 @@ def overview() -> dict[str, object]:
     return store.overview()
 
 
+# 清疏复查查回：专用前缀 + 排水模块归属前缀，两套路径指向同一组端点。
+# 必须在 resource 的 /api/{module} 动态路由之前注册。
+app.include_router(review.router, prefix="/api/review-recovery")
+app.include_router(review.router, prefix="/api/drainage/review")
+
 # 资源路由含 /api/{module}，必须放在 health / overview 之后注册，
 # 否则固定路径会被动态路径抢先匹配。
-for module in ROUTERS:
-    app.include_router(module.router)
+app.include_router(resource.router)
+

@@ -6,6 +6,14 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <RouterLink
+          v-if="meta.key === 'drainage'"
+          class="btn primary"
+          data-testid="goto-review-recovery"
+          to="/review-recovery"
+        >
+          清疏复查查回工作台
+        </RouterLink>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -88,7 +96,8 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
-      <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      <span v-if="errorMessage" class="error-text" role="alert">{{ errorMessage }}</span>
+      <span v-else-if="successMessage" class="success-text" role="status">{{ successMessage }}</span>
     </footer>
   </section>
 </template>
@@ -110,6 +119,7 @@ const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const successMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
@@ -167,10 +177,12 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  successMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
+    successMessage.value = result.message || `动作「${action}」已完成`
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }

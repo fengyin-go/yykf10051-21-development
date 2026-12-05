@@ -77,3 +77,59 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 清疏复查查回（回执中断恢复）
+
+排水设施清疏复查的检查回执可能在服务端**已实际受理后、回复途中中断**。新增的
+「清疏复查查回」把同一次转办的提交、查回、接续确认、证据留存和日常巡查回写
+串成一条幂等工作流：
+
+- 前端入口：侧栏 **清疏复查查回**（路由 `/review-recovery`，视图
+  `frontend/src/views/ReviewRecoveryView.vue`）；排水设施页右上角
+  `清疏复查查回工作台`，排水行内动作 `清疏复查查回` / `复查接续确认`
+  （也兼容短名 `查回` / `接续`）；日常巡查列表新增
+  `点位位置 / 关联转办号 / 复查办理号 / 实际主办班组 / 现场证据 / 办理状态`
+  回写列。
+- 后端领域逻辑：`backend/app/services/review.py`
+  （`ReviewRecoveryService`），路由 `backend/app/routers/review.py`，
+  同时挂载在 `/api/review-recovery` 与 `/api/drainage/review` 两个前缀。
+  场景数据在 `backend/app/seed.py` 的 `REVIEW_CASES` / `FIELD_EVIDENCE`。
+- 核心规则：
+  1. **幂等查回**：同一 `idempotency_key` / 回执号重复提交只返回原回执；
+     已确认的复查再次接续只返回原单，绝不因回复中断创建第二份同一记录。
+  2. **按点位去重**：去重身份是现场点位 `point_code`，不是巡查路线或设施名；
+     同一条 R-07 路线上 J58 东侧（`PT-J58-E01`）与 K12+680 西侧
+     （`PT-R07-K1268-W`）是两张独立转办，互不合并。
+  3. **主办认定**：同一转办下首个被服务端实际送达并受理的合格回执所属班组为
+     实际主办，与拍摄先后、回执是否中断无关。种子场景中一班先拍摄（09:12）、
+     二班先恢复联网并首个送达（09:36，回执中断），故
+     `ZB-J58-DONG-20261205-001` 的实际主办为 **东侧清疏二班**；
+     一班补传的两份照片以 `独立证据留存` 状态挂在同一转办下。
+  4. **未辨认设施凭据**：`EV-UNK-20261205-01` 只登记可查现场凭据，状态
+     `待辨认`，不关联转办、不标记完成。
+  5. **回写日常巡查**：查回 / 接续结果事务性回写 `patrol` 行
+     （`PATR-R07-J58E-20261205` 确认后为已确认并带转办号、主办、证据；
+     `PATR-R07-K1268W-20261205` 西侧保持草稿 / 未办理）。
+
+主要接口：
+
+```text
+GET  /api/review-recovery/cases                 转办办理单列表
+GET  /api/review-recovery/cases/{id}            办理单详情（含回执与证据）
+GET  /api/review-recovery/evidence               现场凭据登记簿（可按未辨认筛选）
+GET  /api/review-recovery/patrol-todos           日常巡查待办回写
+POST /api/review-recovery/recover                查回：{ credential | transfer_no |
+                                                  idempotency_key | point_code | case_id }
+POST /api/review-recovery/submit                 提交/补传回执（幂等；
+                                                  interrupt_reply=true 标记回复中断，
+                                                  transport_fault=true 提交落库后返回 504 模拟断连）
+POST /api/review-recovery/transfers              到达一条新的独立点位转办
+POST /api/review-recovery/cases/{id}/continue   保持原办理接续确认
+POST /api/review-recovery/evidence               登记现场凭据（未辨认则停留待辨认）
+POST /api/review-recovery/reset-demo             恢复 S11 初始场景
+POST /api/drainage/{id}/actions                  通用动作兼容：清疏复查查回 / 复查接续确认
+```
+
+自动化校验：`backend/tests/test_review_recovery.py`（15 个领域不变量用例）；
+另有 `/tmp/verify_scenario.py` 风格的 HTTP 场景脚本与 Playwright 走查覆盖
+查回 → 接续 → 巡查列表核对 → 西侧未办理的完整叙述。
